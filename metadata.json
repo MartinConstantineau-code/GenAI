@@ -1,0 +1,6 @@
+{
+  "name": "GenAI Assistant",
+  "description": "A native Android AI assistant featuring real-time Gemini streaming chat, photo analysis, customizable assistant modes, and cloud-synced conversation history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

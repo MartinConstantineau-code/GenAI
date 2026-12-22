@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="shortcut_voice">Talk to Nova</string>
-    <string name="shortcut_note">Voice note</string>
-    <string name="shortcut_newchat">New chat</string>
-</resources>
