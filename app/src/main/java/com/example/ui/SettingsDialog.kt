@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -35,6 +37,8 @@ fun SettingsDialog(viewModel: ChatViewModel, onDismiss: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val cloudSyncEnabled by viewModel.cloudSyncEnabled.collectAsState()
+  val preferLocalAi by viewModel.preferLocalAi.collectAsState()
+  val localModelState by viewModel.localModelState.collectAsState()
   var signingIn by remember { mutableStateOf(false) }
   var signInMessage by remember { mutableStateOf<String?>(null) }
 
@@ -45,18 +49,66 @@ fun SettingsDialog(viewModel: ChatViewModel, onDismiss: () -> Unit) {
     onDismissRequest = onDismiss,
     title = { Text("Settings") },
     text = {
-      Column {
+      Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        // On-device model and routing preference.
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("On-device AI first", style = MaterialTheme.typography.titleSmall)
+            Text(
+              localModelState.presetLabel,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = preferLocalAi,
+            onCheckedChange = { viewModel.setPreferLocalAi(it) },
+          )
+        }
+        Text(
+          when {
+            localModelState.downloading ->
+              "Downloading on-device model — ${((localModelState.progress ?: 0f) * 100).toInt()}%"
+            localModelState.downloaded -> "Local model installed. Text and photo chat work without network."
+            else -> "Download once (~1.7 GB) for offline text and photo chat. Gemini remains the cloud fallback."
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = if (localModelState.downloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+          onClick = {
+            if (localModelState.downloaded) viewModel.deleteLocalModel() else viewModel.downloadLocalModel()
+          },
+          enabled = !localModelState.downloading,
+        ) {
+          Text(
+            when {
+              localModelState.downloading -> "Downloading…"
+              localModelState.downloaded -> "Remove local model"
+              else -> "Download local model"
+            }
+          )
+        }
+        localModelState.error?.let {
+          Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         // Gemini key status.
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(
-            if (viewModel.keyConfigured) "● Gemini API key configured" else "● No Gemini API key",
+            if (viewModel.keyConfigured) "● Gemini cloud fallback configured" else "● No Gemini cloud fallback key",
             color = if (viewModel.keyConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
           )
         }
         if (!viewModel.keyConfigured) {
           Text(
-            "Add GEMINI_API_KEY to .env (AI Studio injects it from the Secrets panel) and rebuild.",
+            "Optional fallback: add GEMINI_API_KEY to .env (AI Studio injects it from the Secrets panel) and rebuild.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
