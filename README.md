@@ -26,8 +26,9 @@ customizable assistant modes, and opt-in cloud-synced conversation history.
 ### 1. On-device model (recommended)
 
 Open Settings in the app and download the local Qwen2-VL model once (~1.7 GB).
-It is stored in app-private storage and used for text chat before any cloud
-request.
+The download can be cancelled and resumed; size and SHA-256 integrity are
+verified before use. It is stored in app-private storage and used for text
+chat before any cloud request.
 
 ### 2. Gemini API key (optional cloud fallback)
 

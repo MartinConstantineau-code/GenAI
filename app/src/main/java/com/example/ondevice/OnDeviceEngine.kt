@@ -13,14 +13,19 @@ import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -30,6 +35,8 @@ data class ModelPreset(
     val url: String,
     val fileName: String,
     val sizeMb: Int,
+    val expectedBytes: Long,
+    val sha256: String,
 )
 
 val MODEL_PRESETS = listOf(
@@ -40,6 +47,8 @@ val MODEL_PRESETS = listOf(
         url = "https://huggingface.co/litert-community/Qwen2-VL-2B/resolve/main/Qwen2-VL-2B.litertlm",
         fileName = "Qwen2-VL-2B.litertlm",
         sizeMb = 1700,
+        expectedBytes = 1_783_808_000,
+        sha256 = "5b0fa0cf7bd30f22c13ab78f1a73689ece9c93d0fc0384c248dc4f0e28e67ca6",
     ),
 )
 
@@ -56,6 +65,8 @@ class OnDeviceEngine(private val context: Context) {
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
+    private val downloadMutex = Mutex()
+    @Volatile private var activeDownloadCall: Call? = null
     private val engineMutex = Mutex()
     private var engine: Engine? = null
     private var engineModelPath: String? = null
@@ -63,68 +74,151 @@ class OnDeviceEngine(private val context: Context) {
     fun modelsDir(): File = File(context.filesDir, "models").apply { mkdirs() }
 
     fun downloadedPreset(): ModelPreset? =
-        MODEL_PRESETS.firstOrNull { File(modelsDir(), it.fileName).exists() }
+        MODEL_PRESETS.firstOrNull { isDownloaded(it) }
 
-    fun isDownloaded(preset: ModelPreset): Boolean = File(modelsDir(), preset.fileName).exists()
+    fun isDownloaded(preset: ModelPreset): Boolean {
+        val file = File(modelsDir(), preset.fileName)
+        return file.exists() && file.length() == preset.expectedBytes
+    }
 
     suspend fun download(preset: ModelPreset, onProgress: (Float) -> Unit): Result<File> =
         withContext(Dispatchers.IO) {
-            val target = File(modelsDir(), preset.fileName)
-            val partial = File(modelsDir(), preset.fileName + ".part")
-            if (target.exists()) return@withContext Result.success(target)
-            partial.delete()
+            downloadMutex.withLock { downloadLocked(preset, onProgress) }
+        }
+
+    fun cancelDownload() {
+        activeDownloadCall?.cancel()
+    }
+
+    private suspend fun downloadLocked(preset: ModelPreset, onProgress: (Float) -> Unit): Result<File> {
+        val target = File(modelsDir(), preset.fileName)
+        val partial = File(modelsDir(), preset.fileName + ".part")
+        if (target.exists() && target.length() == preset.expectedBytes) return Result.success(target)
+        if (target.exists() && target.length() != preset.expectedBytes) target.delete()
+        try {
+            if (partial.exists() && partial.length() == preset.expectedBytes) {
+                val completeDigest = MessageDigest.getInstance("SHA-256")
+                digestFile(partial, completeDigest)
+                if (completeDigest.hex() == preset.sha256) {
+                    if (!partial.renameTo(target)) throw IOException("could not finalize the model download")
+                    onProgress(1f)
+                    return Result.success(target)
+                }
+                partial.delete()
+            } else if (partial.exists() && (partial.length() == 0L || partial.length() > preset.expectedBytes)) {
+                partial.delete()
+            }
+
+            val digest = MessageDigest.getInstance("SHA-256")
+            val resumeBytes = if (partial.exists()) {
+                digestFile(partial, digest)
+                partial.length()
+            } else {
+                0L
+            }
+
+            val requestBuilder = Request.Builder().url(preset.url)
+            if (resumeBytes > 0) requestBuilder.header("Range", "bytes=$resumeBytes-")
+            val call = client.newCall(requestBuilder.build())
+            activeDownloadCall = call
             try {
-                val request = Request.Builder().url(preset.url).build()
-                var total = -1L
-                var read = 0L
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(Exception("download failed: HTTP ${response.code}"))
+                var written = resumeBytes
+                call.execute().use { response ->
+                    if (response.code == 416 && resumeBytes > 0) {
+                        partial.delete()
+                        throw IOException("incompatible partial download removed — retry the download")
                     }
-                    total = response.body?.contentLength() ?: -1L
-                    val input = response.body?.byteStream()
-                        ?: return@withContext Result.failure(Exception("empty body"))
-                    read = 0L
-                    var lastPct = -1
-                    if (total > 0 && modelsDir().usableSpace < total) {
+                    if (!response.isSuccessful) {
+                        throw IOException("download failed: HTTP ${response.code}")
+                    }
+
+                    val append = if (resumeBytes > 0 && response.code == 206) {
+                        val rangeStart = contentRangeStart(response.header("Content-Range"))
+                        if (rangeStart != resumeBytes) throw IOException("server returned a mismatched resume range")
+                        true
+                    } else {
+                        if (partial.exists()) partial.delete()
+                        digest.reset()
+                        written = 0L
+                        false
+                    }
+
+                    val body = response.body ?: throw IOException("empty body")
+                    val responseBytes = body.contentLength().takeIf { it > 0 }
+                        ?: (preset.expectedBytes - written)
+                    if (responseBytes > 0 && modelsDir().usableSpace < responseBytes) {
                         throw IOException("not enough storage for the on-device model")
                     }
-                    partial.outputStream().use { out ->
+
+                    val input = body.byteStream()
+                    var lastPct = -1
+                    if (written > 0) onProgress(written.toFloat() / preset.expectedBytes)
+                    java.io.FileOutputStream(partial, append).use { out ->
                         val buffer = ByteArray(256 * 1024)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buffer)
                             if (n < 0) break
+                            digest.update(buffer, 0, n)
                             out.write(buffer, 0, n)
-                            read += n
-                            if (total > 0) {
-                                val pct = (read * 100 / total).toInt()
-                                if (pct != lastPct) {
-                                    lastPct = pct
-                                    onProgress(read.toFloat() / total)
-                                }
+                            written += n
+                            val pct = (written * 100 / preset.expectedBytes).toInt()
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress(written.toFloat() / preset.expectedBytes)
                             }
                         }
                     }
                 }
-                if (total > 0 && read != total) {
-                    partial.delete()
+
+                if (written != preset.expectedBytes) {
                     throw IOException("model download was truncated")
                 }
-                if (!partial.renameTo(target)) {
+                if (digest.hex() != preset.sha256) {
                     partial.delete()
+                    throw IOException("model download failed its integrity check")
+                }
+                if (!partial.renameTo(target)) {
                     throw IOException("could not finalize the model download")
                 }
-                Result.success(target)
-            } catch (e: Exception) {
-                partial.delete()
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Result.failure(e)
+                onProgress(1f)
+                return Result.success(target)
+            } finally {
+                activeDownloadCall = null
             }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            return Result.failure(e)
+        }
+    }
+
+    private suspend fun digestFile(file: File, digest: MessageDigest) {
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+    }
+
+    private fun MessageDigest.hex(): String =
+        digest().joinToString("") { "%02x".format(it) }
+
+    private fun contentRangeStart(header: String?): Long? =
+        header?.trim()?.let {
+            Regex("(?i)^bytes\\s+(\\d+)-").find(it)?.groupValues?.get(1)?.toLongOrNull()
         }
 
     fun deleteModel(preset: ModelPreset) {
         File(modelsDir(), preset.fileName).delete()
         closeEngine()
+    }
+
+    fun deletePartialDownload(preset: ModelPreset) {
+        File(modelsDir(), preset.fileName + ".part").delete()
     }
 
     private fun closeEngine() {
