@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -73,24 +74,43 @@ fun SettingsDialog(viewModel: ChatViewModel, onDismiss: () -> Unit) {
             localModelState.downloading ->
               "Downloading on-device model — ${((localModelState.progress ?: 0f) * 100).toInt()}%"
             localModelState.downloaded -> "Local model installed. Text and photo chat work without network."
+            localModelState.canResume -> "Partial download saved. Resume it, or discard it to free storage."
             else -> "Download once (~1.7 GB) for offline text and photo chat. Gemini remains the cloud fallback."
           },
           style = MaterialTheme.typography.bodySmall,
           color = if (localModelState.downloaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(
-          onClick = {
-            if (localModelState.downloaded) viewModel.deleteLocalModel() else viewModel.downloadLocalModel()
-          },
-          enabled = !localModelState.downloading,
-        ) {
-          Text(
-            when {
-              localModelState.downloading -> "Downloading…"
-              localModelState.downloaded -> "Remove local model"
-              else -> "Download local model"
-            }
+        if (localModelState.downloading) {
+          LinearProgressIndicator(
+            progress = { localModelState.progress ?: 0f },
+            modifier = Modifier.fillMaxWidth(),
           )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          TextButton(
+            onClick = {
+              if (localModelState.downloaded) viewModel.deleteLocalModel() else viewModel.downloadLocalModel()
+            },
+            enabled = !localModelState.downloading,
+          ) {
+            Text(
+              when {
+                localModelState.downloading -> "Downloading…"
+                localModelState.downloaded -> "Remove local model"
+                localModelState.canResume -> "Resume download"
+                else -> "Download local model"
+              }
+            )
+          }
+          if (localModelState.downloading) {
+            TextButton(onClick = { viewModel.cancelLocalModelDownload() }) {
+              Text("Cancel")
+            }
+          } else if (localModelState.canResume) {
+            TextButton(onClick = { viewModel.discardPartialModelDownload() }) {
+              Text("Discard partial")
+            }
+          }
         }
         localModelState.error?.let {
           Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

@@ -20,6 +20,8 @@ import com.example.sync.CloudSync
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +37,7 @@ data class LocalModelUiState(
   val downloading: Boolean = false,
   val progress: Float? = null,
   val error: String? = null,
+  val canResume: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -79,6 +82,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _localModelState = MutableStateFlow(currentLocalModelState())
   val localModelState: StateFlow<LocalModelUiState> = _localModelState.asStateFlow()
+  private var downloadJob: Job? = null
 
   val keyConfigured: Boolean get() = gemini.keyConfigured
 
@@ -137,12 +141,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     error: String? = null,
   ): LocalModelUiState {
     val preset = MODEL_PRESETS.first()
+    val partial = File(onDevice.modelsDir(), preset.fileName + ".part")
     return LocalModelUiState(
       presetLabel = preset.label,
       downloaded = onDevice.downloadedPreset() != null,
       downloading = downloading,
       progress = progress,
       error = error,
+      canResume = onDevice.downloadedPreset() == null && partial.exists() && partial.length() > 0,
     )
   }
 
@@ -153,21 +159,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
   fun downloadLocalModel() {
     if (_localModelState.value.downloading || onDevice.downloadedPreset() != null) return
     val preset = MODEL_PRESETS.first()
-    viewModelScope.launch {
-      _localModelState.value = currentLocalModelState(downloading = true, progress = 0f)
-      val result = onDevice.download(preset) { progress ->
-        _localModelState.value = currentLocalModelState(downloading = true, progress = progress)
-      }
-      _localModelState.value = if (result.isSuccess) {
-        currentLocalModelState()
-      } else {
-        currentLocalModelState(error = friendlyError(result.exceptionOrNull() ?: Exception("download failed")))
+    var job: Job? = null
+    job = viewModelScope.launch {
+      try {
+        val partial = File(onDevice.modelsDir(), preset.fileName + ".part")
+        val initialProgress = if (partial.exists()) {
+          (partial.length().toFloat() / preset.expectedBytes).coerceIn(0f, 1f)
+        } else {
+          0f
+        }
+        _localModelState.value = currentLocalModelState(downloading = true, progress = initialProgress)
+        val result = onDevice.download(preset) { progress ->
+          _localModelState.value = currentLocalModelState(downloading = true, progress = progress)
+        }
+        if (!isActive) return@launch
+        _localModelState.value = if (result.isSuccess) {
+          currentLocalModelState()
+        } else {
+          currentLocalModelState(error = friendlyError(result.exceptionOrNull() ?: Exception("download failed")))
+        }
+      } finally {
+        if (downloadJob === job) downloadJob = null
       }
     }
+    downloadJob = job
+  }
+
+  fun cancelLocalModelDownload() {
+    downloadJob?.cancel()
+    onDevice.cancelDownload()
+    downloadJob = null
+    val partial = File(onDevice.modelsDir(), MODEL_PRESETS.first().fileName + ".part")
+    _localModelState.value = currentLocalModelState(
+      error = if (partial.exists() && partial.length() > 0) {
+        "Download cancelled — the partial file is kept so it can resume."
+      } else {
+        "Download cancelled."
+      }
+    )
   }
 
   fun deleteLocalModel() {
     onDevice.downloadedPreset()?.let { onDevice.deleteModel(it) }
+    refreshLocalModelState()
+  }
+
+  fun discardPartialModelDownload() {
+    onDevice.deletePartialDownload(MODEL_PRESETS.first())
     refreshLocalModelState()
   }
 
