@@ -8,6 +8,10 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -105,6 +109,8 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
+  // SQLCipher encrypts the local-first Room store and supplies the AndroidX SQLite integration.
+  implementation(libs.sqlcipher.android)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
