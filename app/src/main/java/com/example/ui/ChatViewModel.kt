@@ -10,6 +10,7 @@ import com.example.ai.HistoryTurn
 import com.example.data.AssistantMode
 import com.example.data.ChatRepository
 import com.example.data.SettingsRepository
+import com.example.data.backup.GenAiBackupRepository
 import com.example.data.db.AppDatabase
 import com.example.data.db.ConversationEntity
 import com.example.data.db.MessageEntity
@@ -49,6 +50,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
   private val gemini = GeminiService()
   private val onDevice = OnDeviceEngine(application)
   private val sync = CloudSync(application)
+  internal val backupRepository = GenAiBackupRepository(db, settings, application.filesDir)
 
   val conversations: StateFlow<List<ConversationEntity>> =
     repo.conversations().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
