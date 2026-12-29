@@ -196,6 +196,9 @@ fun SettingsDialog(viewModel: ChatViewModel, onDismiss: () -> Unit) {
         signInMessage?.let {
           Text(it, style = MaterialTheme.typography.bodySmall)
         }
+
+        Spacer(Modifier.height(16.dp))
+        GenAiBackupSection(backupRepository = viewModel.backupRepository)
       }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },

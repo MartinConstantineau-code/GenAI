@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
@@ -39,5 +40,23 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setPreferLocalAi(enabled: Boolean) {
     context.dataStore.edit { it[preferLocalAiKey] = enabled }
+  }
+
+  suspend fun collectBackupSettings(): GenAiBackupSettings {
+    val prefs = context.dataStore.data.first()
+    return GenAiBackupSettings(
+      modeId = prefs[modeKey] ?: AssistantMode.GENERAL.id,
+      cloudSyncEnabled = prefs[cloudSyncKey] ?: false,
+      preferLocalAi = prefs[preferLocalAiKey] ?: true,
+    )
+  }
+
+  suspend fun restoreBackupSettings(settings: GenAiBackupSettings) {
+    context.dataStore.edit { prefs ->
+      prefs[modeKey] = settings.modeId
+      // Sync credentials are never portable backup contents. Re-enable sync explicitly after restore.
+      prefs[cloudSyncKey] = false
+      prefs[preferLocalAiKey] = settings.preferLocalAi
+    }
   }
 }

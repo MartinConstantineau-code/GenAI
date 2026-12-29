@@ -20,6 +20,9 @@ interface ChatDao {
   @Query("SELECT * FROM conversations WHERE deleted = 0 ORDER BY updatedAt DESC")
   suspend fun conversationList(): List<ConversationEntity>
 
+  @Query("SELECT * FROM conversations ORDER BY updatedAt ASC")
+  suspend fun allConversations(): List<ConversationEntity>
+
   @Query("SELECT * FROM conversations WHERE id = :id")
   suspend fun conversation(id: String): ConversationEntity?
 
@@ -37,6 +40,12 @@ interface ChatDao {
 
   @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC")
   suspend fun messageList(conversationId: String): List<MessageEntity>
+
+  @Query("SELECT * FROM messages ORDER BY createdAt ASC")
+  suspend fun allMessages(): List<MessageEntity>
+
+  @Query("SELECT * FROM messages WHERE id = :id")
+  suspend fun message(id: String): MessageEntity?
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertMessage(message: MessageEntity)
