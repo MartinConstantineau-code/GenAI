@@ -48,7 +48,7 @@ interface ChatDao {
   suspend fun messageCount(conversationId: String): Int
 }
 
-@Database(entities = [ConversationEntity::class, MessageEntity::class], version = 1)
+@Database(entities = [ConversationEntity::class, MessageEntity::class], version = 1, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
   abstract fun chatDao(): ChatDao
 
@@ -58,6 +58,7 @@ abstract class AppDatabase : RoomDatabase() {
     fun get(context: Context): AppDatabase =
       instance ?: synchronized(this) {
         instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "genai.db")
+          .openHelperFactory(GenAiDatabaseEncryption.prepareAndCreateFactory(context.applicationContext))
           .build()
           .also { instance = it }
       }

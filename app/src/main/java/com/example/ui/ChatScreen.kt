@@ -1,8 +1,10 @@
 package com.example.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,10 +100,15 @@ fun ChatScreen(
   ) { uri: Uri? ->
     uri?.let {
       try {
-        val source = ImageDecoder.createSource(context.contentResolver, it)
-        stage(ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-          decoder.isMutableRequired = false
-        })
+        val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          val source = ImageDecoder.createSource(context.contentResolver, it)
+          ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+            decoder.isMutableRequired = false
+          }
+        } else {
+          context.contentResolver.openInputStream(it)?.use { input -> BitmapFactory.decodeStream(input) }
+        }
+        bitmap?.let(::stage)
       } catch (e: Exception) {
         // Unsupported/corrupt image — ignore quietly.
       }

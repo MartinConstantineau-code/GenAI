@@ -74,7 +74,7 @@ The chat itself never requires Firebase — only cloud sync does.
 ai/GeminiService.kt        REST+SSE streaming against the Gemini Developer API
 ondevice/OnDeviceEngine.kt LiteRT-LM local model download + streaming inference
 data/AssistantMode.kt      mode presets + system instructions
-data/db/                   Room entities, DAO, database
+data/db/                   SQLCipher-encrypted Room entities, DAO, database
 data/ChatRepository.kt     local persistence logic
 data/SettingsRepository.kt DataStore settings
 sync/CloudSync.kt          Firestore push/pull (inert without google-services.json)
@@ -92,6 +92,10 @@ Design notes:
 - Images are stored app-privately and sent as inline JPEG base64
   (downscaled to 1024px) only when using the Gemini cloud fallback; they
   never sync to the cloud.
+- Local conversation history is SQLCipher-encrypted. The database passphrase
+  is random, wrapped with Android Keystore, and never stored as plaintext
+  application data. Keystore wrapping is device-bound protection, not yet a
+  portable backup or recovery-key mechanism.
 - Cloud sync merges per-conversation by `updatedAt` (last write wins) —
   personal sync, not collaboration.
 
